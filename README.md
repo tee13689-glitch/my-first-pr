@@ -8,5 +8,5 @@ A small practice repository for learning the pull request workflow.
 2. Open a pull request.
 3. Review and merge it.
 
-This repo exists only for practise.
+This repo exists only for practice.
 
