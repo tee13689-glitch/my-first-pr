@@ -180,3 +180,7 @@ h1, h2 { margin: 0; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+.cfmsg { font-size: 17px; font-weight: 600; line-height: 1.5; margin: 8px 0 4px; }
+.dangerfill { background: var(--orange); border-color: var(--orange); color: #fff; }
+.pastebox { width: 100%; border: 1px solid var(--field); border-radius: 12px; padding: 10px; font-size: 13px; background: var(--card); margin-top: 4px; resize: vertical; }

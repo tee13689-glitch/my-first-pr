@@ -163,6 +163,7 @@
       : S.view === 'summary' ? viewSummary()
       : viewHome();
     if (S.sheet === 'settings') html += viewSettings();
+    if (S.sheet === 'confirm') html += viewConfirm();
     if (S.sheet === 'image') html += '<div class="overlay" data-act="closeSheet"><img class="fullimg" src="' + esc(S.sheetImage) + '" alt="สลิปขนาดเต็ม"></div>';
     app.innerHTML = html;
   }
@@ -181,6 +182,20 @@
     el.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, 3200);
+  }
+
+  // ยืนยันในหน้าแอพเอง (บางที่ไม่แสดงกล่อง confirm ของเบราว์เซอร์)
+  function askConfirm(msg, okLabel, onOk) {
+    S.confirm = { msg: msg, ok: okLabel, run: onOk, back: S.sheet };
+    S.sheet = 'confirm';
+    render();
+  }
+  function viewConfirm() {
+    var c = S.confirm;
+    return '<div class="overlay" data-act="confirmNo"><section class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="cfMsg" data-stop="1">' +
+      '<h2 id="cfMsg" class="cfmsg">' + esc(c.msg) + '</h2>' +
+      '<div class="btnrow"><button type="button" class="btn" data-act="confirmNo">ยกเลิก</button>' +
+      '<button type="button" class="btn dangerfill" data-act="confirmYes">' + esc(c.ok) + '</button></div></section></div>';
   }
 
   // ---------------- หน้าแรก ----------------
@@ -573,14 +588,25 @@
       '<label class="setrow" for="carry"><span><b>ยกยอดเหลือจากเดือนก่อน</b><span class="sub">เปิด: เงินที่เหลือเดือนก่อนรวมเข้ายอดคงเหลือเดือนนี้<br>ปิด: แต่ละเดือนเริ่มนับใหม่</span></span>' +
       '<input id="carry" type="checkbox" data-act="toggleCarry"' + (DB.settings.carry ? ' checked' : '') + '></label>' +
       '<div class="setgroup"><b>สำรองข้อมูล</b><span class="sub">ข้อมูลเก็บในเครื่องนี้เท่านั้น ควรสำรองไว้เดือนละครั้ง เผื่อเปลี่ยนเครื่องหรือล้างข้อมูล Safari</span>' +
-      '<div class="btnrow"><button type="button" class="btn" data-act="export">บันทึกไฟล์สำรอง</button><button type="button" class="btn" data-act="import">นำเข้าไฟล์สำรอง</button></div></div>' +
+      '<div class="btnrow"><button type="button" class="btn" data-act="export">บันทึกเป็นไฟล์</button><button type="button" class="btn" data-act="copyBackup">คัดลอกข้อมูล</button></div>' +
+      '<div class="btnrow"><button type="button" class="btn" data-act="import">นำเข้าจากไฟล์</button><button type="button" class="btn" data-act="pasteOpen">วางข้อมูลที่คัดลอก</button></div>' +
+      (S.pasteOpen ? '<label for="pasteBox" class="sub">วางข้อมูลสำรองที่คัดลอกไว้ แล้วกดนำเข้า</label><textarea id="pasteBox" class="pastebox" rows="4"></textarea>' +
+        '<button type="button" class="btn primary" data-act="pasteImport">นำเข้า</button>' : '') +
+      '</div>' +
       '<div class="setgroup"><span class="sub">มีทั้งหมด ' + DB.tx.length + ' รายการ</span>' +
       '<button type="button" class="btn dangerbtn" data-act="wipe">ลบข้อมูลทั้งหมด</button></div>' +
       '</section></div>';
   }
 
+  function backupJson() { return JSON.stringify({ app: 'jodngern', version: 1, exported: new Date().toISOString(), data: DB }); }
+  function copyBackup() {
+    var json = backupJson();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(json).then(function () { toast('คัดลอกแล้ว เอาไปวางเก็บไว้ในโน้ตได้เลย'); }, function () { toast('คัดลอกไม่ได้ ลองปุ่ม "บันทึกเป็นไฟล์"'); });
+    } else toast('คัดลอกไม่ได้ ลองปุ่ม "บันทึกเป็นไฟล์"');
+  }
   function exportData() {
-    var json = JSON.stringify({ app: 'jodngern', version: 1, exported: new Date().toISOString(), data: DB }, null, 1);
+    var json = backupJson();
     var name = 'จดเงิน-สำรอง-' + dateInputValue(new Date()) + '.json';
     var file;
     try { file = new File([json], name, { type: 'application/json' }); } catch (e) { file = null; }
@@ -596,9 +622,13 @@
 
   function importData(file) {
     var r = new FileReader();
-    r.onload = function () {
+    r.onload = function () { importText(r.result); };
+    r.readAsText(file);
+  }
+  function importText(text) {
+    (function () {
       try {
-        var obj = JSON.parse(r.result);
+        var obj = JSON.parse(text);
         var d = obj && obj.data ? obj.data : obj;
         if (!d || !Array.isArray(d.tx)) throw new Error('bad');
         var have = {};
@@ -609,11 +639,10 @@
         });
         Object.keys(d.learn || {}).forEach(function (k) { if (!DB.learn[k]) DB.learn[k] = d.learn[k]; });
         save();
-        S.sheet = null; render();
+        S.sheet = null; S.pasteOpen = false; render();
         toast('นำเข้า ' + added + ' รายการ');
-      } catch (e) { toast('ไฟล์นี้ไม่ใช่ไฟล์สำรองของแอพ'); }
-    };
-    r.readAsText(file);
+      } catch (e) { toast('ข้อมูลนี้ไม่ใช่ข้อมูลสำรองของแอพ'); }
+    })();
   }
 
   // ---------------- จัดการการแตะ ----------------
@@ -622,7 +651,7 @@
     if (!el || !app.contains(el)) return;
     var act = el.getAttribute('data-act');
     // แตะในแผ่นตั้งค่าไม่ปิดแผ่น
-    if (act === 'closeSheet' && el.classList.contains('overlay') && e.target.closest('[data-stop]')) return;
+    if ((act === 'closeSheet' || act === 'confirmNo') && el.classList.contains('overlay') && e.target.closest('[data-stop]')) return;
 
     switch (act) {
       case 'go':
@@ -636,12 +665,17 @@
         if (tx) { S.returnTo = S.view; nav('add', { form: newForm(tx.type, tx) }); }
         break;
       case 'delete':
-        if (confirm('ลบรายการนี้?')) {
+        askConfirm('ลบรายการนี้?', 'ลบ', function () {
           var id = S.form.id;
           DB.tx = DB.tx.filter(function (x) { return x.id !== id; });
           save(); nav(S.returnTo || 'home'); toast('ลบแล้ว');
-        }
+        });
         break;
+      case 'confirmYes': var run = S.confirm.run; S.sheet = null; S.confirm = null; render(); run(); break;
+      case 'confirmNo': S.sheet = S.confirm ? S.confirm.back : null; S.confirm = null; render(); break;
+      case 'copyBackup': copyBackup(); break;
+      case 'pasteOpen': S.pasteOpen = !S.pasteOpen; render(); break;
+      case 'pasteImport': var box = document.getElementById('pasteBox'); if (box && box.value.trim()) importText(box.value.trim()); break;
       case 'formType':
         S.form.type = el.dataset.type;
         S.form.cat = el.dataset.type === 'in' ? 'salary' : 'food';
@@ -651,7 +685,8 @@
       case 'saveForm': saveForm(); break;
       case 'pickSlips': fileInput.value = ''; fileInput.click(); break;
       case 'cancelSlips':
-        if (S.savedFromSlips || confirm('เลิกตรวจสลิปที่เหลือ?')) finishSlips();
+        if (S.savedFromSlips) finishSlips();
+        else askConfirm('เลิกตรวจสลิปที่เหลือ?', 'เลิก', finishSlips);
         break;
       case 'slipType':
         var q = S.queue[S.qi];
@@ -664,14 +699,14 @@
       case 'viewImage': S.sheet = 'image'; S.sheetImage = S.queue[S.qi].data.imageUrl; render(); break;
       case 'month': S.month = shiftMonth(S.month, +el.dataset.d); render(); break;
       case 'settings': S.sheet = 'settings'; render(); break;
-      case 'closeSheet': S.sheet = null; render(); break;
+      case 'closeSheet': S.sheet = null; S.pasteOpen = false; render(); break;
       case 'toggleCarry': DB.settings.carry = el.checked; save(); render(); break;
       case 'export': exportData(); break;
       case 'import': importInput.value = ''; importInput.click(); break;
       case 'wipe':
-        if (confirm('ลบรายการทั้งหมด ' + DB.tx.length + ' รายการ? ย้อนกลับไม่ได้')) {
-          DB = { tx: [], learn: {}, settings: DB.settings }; save(); S.sheet = null; render(); toast('ลบข้อมูลทั้งหมดแล้ว');
-        }
+        askConfirm('ลบรายการทั้งหมด ' + DB.tx.length + ' รายการ? ย้อนกลับไม่ได้', 'ลบทั้งหมด', function () {
+          DB = { tx: [], learn: {}, settings: DB.settings }; save(); render(); toast('ลบข้อมูลทั้งหมดแล้ว');
+        });
         break;
     }
   });
