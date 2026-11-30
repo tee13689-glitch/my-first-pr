@@ -192,6 +192,68 @@
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 
+  // ---------------- รูปสลิป (เก็บในเครื่อง ด้วย IndexedDB) ----------------
+  var IMG = (function () {
+    var dbp = null;
+    function open() {
+      if (!dbp) dbp = new Promise(function (res, rej) {
+        var r = indexedDB.open('jodngern-img', 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore('img'); };
+        r.onsuccess = function () { res(r.result); };
+        r.onerror = function () { dbp = null; rej(r.error); };
+      });
+      return dbp;
+    }
+    function run(mode, fn) {
+      return open().then(function (db) {
+        return new Promise(function (res, rej) {
+          var t = db.transaction('img', mode), req = fn(t.objectStore('img'));
+          t.oncomplete = function () { res(req ? req.result : undefined); };
+          t.onerror = t.onabort = function () { rej(t.error); };
+        });
+      });
+    }
+    return {
+      put: function (id, blob) { return run('readwrite', function (st) { return st.put(blob, id); }); },
+      get: function (id) { return run('readonly', function (st) { return st.get(id); }); },
+      del: function (id) { return run('readwrite', function (st) { return st.delete(id); }).catch(function () {}); },
+      clear: function () { return run('readwrite', function (st) { return st.clear(); }).catch(function () {}); }
+    };
+  })();
+
+  // ย่อรูปสลิปเหลือกว้างไม่เกิน 900px (ยังอ่านตัวหนังสือได้) แล้วเก็บไว้คู่กับรายการ
+  function storeSlipImage(txId, file) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var scale = Math.min(1, 900 / img.naturalWidth);
+      var c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * scale);
+      c.height = Math.round(img.naturalHeight * scale);
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(function (blob) {
+        if (blob) IMG.put(txId, blob).catch(function () { toast('เก็บรูปสลิปไม่ได้ แต่บันทึกยอดแล้ว'); });
+      }, 'image/jpeg', 0.75);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); };
+    img.src = url;
+  }
+
+  // เปิดรายการที่มาจากสลิป: โหลดรูปมาแสดง
+  function loadFormImage(id) {
+    if (S.formImg) { URL.revokeObjectURL(S.formImg); S.formImg = null; }
+    S.formImgState = 'loading';
+    IMG.get(id).then(function (blob) {
+      if (!S.form || S.form.id !== id) return;
+      if (blob) { S.formImg = URL.createObjectURL(blob); S.formImgState = 'ok'; }
+      else S.formImgState = 'none';
+      if (S.view === 'add' && !S.sheet) render();
+    }, function () { S.formImgState = 'none'; if (S.view === 'add' && !S.sheet) render(); });
+  }
+
   // ---------------- ตัวช่วย ----------------
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -273,7 +335,8 @@
       : viewHome();
     if (S.sheet === 'settings') html += viewSettings();
     if (S.sheet === 'confirm') html += viewConfirm();
-    if (S.sheet === 'image') html += '<div class="overlay" data-act="closeSheet"><img class="fullimg" src="' + esc(S.sheetImage) + '" alt="สลิปขนาดเต็ม"></div>';
+    if (S.sheet === 'image') html += '<div class="overlay imgview" data-act="closeSheet"><img class="fullimg" src="' + esc(S.sheetImage) + '" alt="สลิปขนาดเต็ม">' +
+      '<button type="button" class="closeimg" data-act="closeSheet" aria-label="ปิดรูป">' + icon('close', 22, 2.2) + '</button></div>';
     app.innerHTML = html;
   }
 
@@ -413,6 +476,16 @@
       '</div>';
   }
 
+  function slipRow(f) {
+    if (!f.id || f.source !== 'slip') return '';
+    if (S.formImgState === 'ok') {
+      return '<button type="button" class="slipchip" data-act="viewFormImage"><img src="' + esc(S.formImg) + '" alt=""><span><b>ดูสลิป</b>' +
+        (f.payee ? '<small>' + esc(f.payee) + '</small>' : '') + '</span>' + icon('next', 18, 2) + '</button>';
+    }
+    if (S.formImgState === 'none') return '<div class="slipchip none">ไม่มีรูปสลิปเก็บไว้ (บันทึกก่อนแอพเริ่มเก็บรูป)</div>';
+    return '<div class="slipchip none">กำลังโหลดรูปสลิป…</div>';
+  }
+
   function viewAdd() {
     var f = S.form;
     var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del'];
@@ -424,6 +497,7 @@
       '<div class="amount ' + (f.type === 'in' ? 'pos' : 'neg') + '" aria-live="polite">' + amountText(f.amount, f.type) + '</div>' +
       '<div class="daterow"><label for="fDate">วันที่</label><input id="fDate" type="date" value="' + esc(f.date) + '" data-field="date">' +
       '<label for="fTime" class="vh">เวลา</label><input id="fTime" type="time" value="' + esc(f.time) + '" data-field="time"></div>' +
+      slipRow(f) +
       catGrid(f.type, f.cat, 'formCat') +
       '<label for="fNote" class="vh">ซื้ออะไร</label>' +
       '<input id="fNote" class="text" type="text" placeholder="' + (f.type === 'in' ? 'มาจากไหน (ไม่ใส่ก็ได้)' : 'ซื้ออะไร (ไม่ใส่ก็ได้)') + '" value="' + esc(f.note) + '" data-field="note" maxlength="60">' +
@@ -613,8 +687,10 @@
     var q = S.queue[S.qi], f = q.form;
     var amount = round2(parseFloat(String(f.amount).replace(/,/g, '')));
     if (!(amount > 0)) { toast('ใส่จำนวนเงินก่อน'); var el = document.getElementById('sAmt'); if (el) el.focus(); return; }
-    upsertTx({ id: uid(), type: f.type, amount: amount, cat: f.cat, note: f.note.trim(), payee: f.payee.trim(),
+    var id = uid();
+    upsertTx({ id: id, type: f.type, amount: amount, cat: f.cat, note: f.note.trim(), payee: f.payee.trim(),
       date: combineDate(f.date, f.time), source: 'slip', ref: f.ref, created: Date.now() });
+    storeSlipImage(id, q.file);
     S.savedFromSlips++;
     nextSlip();
   }
@@ -774,12 +850,18 @@
         nav('add', { form: newForm(el.dataset.type) }); break;
       case 'edit':
         var tx = DB.tx.find(function (x) { return x.id === el.dataset.id; });
-        if (tx) { S.returnTo = S.view; nav('add', { form: newForm(tx.type, tx) }); }
+        if (tx) {
+          S.returnTo = S.view;
+          S.form = newForm(tx.type, tx);
+          if (tx.source === 'slip') loadFormImage(tx.id);
+          nav('add');
+        }
         break;
       case 'delete':
         askConfirm('ลบรายการนี้?', 'ลบ', function () {
           var id = S.form.id;
           DB.tx = DB.tx.filter(function (x) { return x.id !== id; });
+          IMG.del(id);
           save(); nav(S.returnTo || 'home'); toast('ลบแล้ว');
         });
         break;
@@ -809,6 +891,7 @@
       case 'skipSlip': nextSlip(); break;
       case 'saveSlip': saveSlip(); break;
       case 'viewImage': S.sheet = 'image'; S.sheetImage = S.queue[S.qi].data.imageUrl; render(); break;
+      case 'viewFormImage': if (S.formImg) { S.sheet = 'image'; S.sheetImage = S.formImg; render(); } break;
       case 'month': S.month = shiftMonth(S.month, +el.dataset.d); render(); break;
       case 'settings': S.sheet = 'settings'; render(); break;
       case 'closeSheet': S.sheet = null; S.pasteOpen = false; render(); break;
@@ -817,7 +900,7 @@
       case 'import': importInput.value = ''; importInput.click(); break;
       case 'wipe':
         askConfirm('ลบรายการทั้งหมด ' + DB.tx.length + ' รายการ? ย้อนกลับไม่ได้', 'ลบทั้งหมด', function () {
-          DB = { tx: [], learn: {}, settings: DB.settings }; save(); render(); toast('ลบข้อมูลทั้งหมดแล้ว');
+          DB = { tx: [], learn: {}, settings: DB.settings }; IMG.clear(); save(); render(); toast('ลบข้อมูลทั้งหมดแล้ว');
         });
         break;
     }
@@ -855,6 +938,11 @@
   }
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    var hadController = !!navigator.serviceWorker.controller, reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      // มีแอพเวอร์ชันใหม่: โหลดใหม่ครั้งเดียว ถ้าไม่ได้กรอกอะไรค้างอยู่
+      if (hadController && !reloading && S.view !== 'add' && S.view !== 'review') { reloading = true; location.reload(); }
+    });
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 

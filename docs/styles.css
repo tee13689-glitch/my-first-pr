@@ -188,3 +188,11 @@ h1, h2 { margin: 0; }
 .syncchip { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .syncchip[data-s="synced"] { color: var(--green); }
 .syncchip[data-s="error"], .syncchip[data-s="offline"] { color: #8A2E07; }
+
+.slipchip { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 12px; padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); text-align: left; }
+.slipchip img { width: 40px; height: 56px; object-fit: cover; object-position: top; border-radius: 6px; border: 1px solid var(--line); }
+.slipchip span { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; }
+.slipchip small { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slipchip.none { justify-content: center; font-size: 13px; color: var(--muted); padding: 10px; }
+.overlay.imgview { align-items: center; background: rgba(10,16,13,.88); }
+.closeimg { position: absolute; top: calc(var(--safe-t) + 12px); right: 12px; width: 44px; height: 44px; border-radius: 22px; border: none; background: rgba(255,255,255,.92); color: var(--ink); display: flex; align-items: center; justify-content: center; }

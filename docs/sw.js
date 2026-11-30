@@ -1,5 +1,5 @@
 /* เก็บไฟล์แอพไว้ในเครื่อง เปิดได้แม้ไม่มีเน็ต — เปลี่ยน VERSION ทุกครั้งที่อัปเดตแอพ */
-var VERSION = 'jodngern-v1';
+var VERSION = 'jodngern-v2';
 var SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'ocr.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png',
