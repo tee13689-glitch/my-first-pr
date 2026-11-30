@@ -184,3 +184,7 @@ h1, h2 { margin: 0; }
 .cfmsg { font-size: 17px; font-weight: 600; line-height: 1.5; margin: 8px 0 4px; }
 .dangerfill { background: var(--orange); border-color: var(--orange); color: #fff; }
 .pastebox { width: 100%; border: 1px solid var(--field); border-radius: 12px; padding: 10px; font-size: 13px; background: var(--card); margin-top: 4px; resize: vertical; }
+
+.syncchip { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.syncchip[data-s="synced"] { color: var(--green); }
+.syncchip[data-s="error"], .syncchip[data-s="offline"] { color: #8A2E07; }

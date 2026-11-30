@@ -25,7 +25,8 @@
     image: 'M3 5a2 2 0 012-2h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2zM9 11a2 2 0 100-4 2 2 0 000 4zM21 15l-5-5L5 21',
     pen: 'M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z',
     del: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
-    backspace: 'M21 5H8l-6 7 6 7h13zM12 9l6 6M18 9l-6 6'
+    backspace: 'M21 5H8l-6 7 6 7h13zM12 9l6 6M18 9l-6 6',
+    cloud: 'M7 18h10a4 4 0 00.6-7.95A6 6 0 006.1 11.5 3.5 3.5 0 007 18z'
   };
 
   var CATS = {
@@ -65,6 +66,7 @@
   // ---------------- เก็บข้อมูล ----------------
   var KEY = 'jodngern.v1';
   var DB = load();
+  var cloud;   // กำหนดค่าด้านล่าง
 
   function load() {
     try {
@@ -79,7 +81,114 @@
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(DB)); }
-    catch (e) { toast('บันทึกไม่สำเร็จ: พื้นที่ในเครื่องเต็มหรือถูกปิดไว้'); }
+    catch (e) { if (!cloud.ready) toast('บันทึกไม่สำเร็จ: พื้นที่ในเครื่องเต็มหรือถูกปิดไว้'); }
+    cloudPush();
+  }
+
+  // ---------------- เก็บขึ้นบัญชี Claude (เมื่อเปิดผ่าน claude.ai) ----------------
+  // เก็บในพื้นที่ส่วนตัวของผู้ใช้ (data/users/<id>/) แยกเอกสารตามเดือน + เอกสาร meta
+  cloud = { status: 'local', db: null, uid: null, written: {}, queue: Promise.resolve(), ready: false, retries: 0 };
+  var SYNC_TEXT = {
+    local: 'บันทึกไว้ในเครื่องนี้',
+    connecting: 'กำลังเชื่อมกับบัญชี…',
+    synced: 'บันทึกในบัญชี Claude แล้ว',
+    saving: 'กำลังบันทึก…',
+    offline: 'ยังเชื่อมบัญชีไม่ได้ · เก็บในเครื่องไว้ก่อน',
+    error: 'บันทึกขึ้นบัญชีไม่สำเร็จ · เก็บในเครื่องไว้ก่อน'
+  };
+
+  function setStatus(st) {
+    cloud.status = st;
+    var el = document.querySelector('.syncchip');
+    if (el) { el.setAttribute('data-s', st); el.lastChild.textContent = SYNC_TEXT[st]; }
+  }
+
+  function cloudDocs(d) {
+    var out = {};
+    d.tx.forEach(function (t) { var k = 'm-' + ym(t.date); (out[k] = out[k] || []).push(t); });
+    Object.keys(out).forEach(function (k) { out[k] = { tx: out[k].sort(function (a, b) { return a.id < b.id ? -1 : 1; }) }; });
+    out.meta = { learn: Object.keys(d.learn).map(function (k) { return [k, d.learn[k]]; }), settings: d.settings };
+    return out;
+  }
+
+  function cloudPush() {
+    if (!cloud.ready) return;
+    var want = cloudDocs(DB), jobs = [];
+    Object.keys(want).forEach(function (k) {
+      var str = JSON.stringify(want[k]);
+      if (cloud.written[k] !== str) { cloud.written[k] = str; jobs.push([k, want[k]]); }
+    });
+    Object.keys(cloud.written).forEach(function (k) {
+      if (!want[k]) { delete cloud.written[k]; jobs.push([k, null]); }
+    });
+    if (!jobs.length) return;
+    setStatus('saving');
+    cloud.queue = cloud.queue.then(function () {
+      // เขียนทีละเอกสาร ตามลำดับ
+      return jobs.reduce(function (p, j) {
+        return p.then(function () {
+          var ref = cloud.db.doc('data/users/' + cloud.uid + '/' + j[0]);
+          return j[1] ? ref.set(j[1]) : ref.delete();
+        });
+      }, Promise.resolve());
+    }).then(function () {
+      cloud.retries = 0;
+      setStatus('synced');
+    }, function (e) {
+      cloud.written = {};   // ครั้งหน้าเขียนใหม่ทั้งหมด
+      setStatus('error');
+      if (e && e.code === 'quota_exceeded') toast('พื้นที่เก็บบนบัญชีเต็ม ข้อมูลยังอยู่ในเครื่องนี้');
+      else if (cloud.retries < 3) { cloud.retries++; setTimeout(cloudPush, 4000 * cloud.retries); }
+    });
+  }
+
+  function applyCloud(snap) {
+    var tx = [], seen = {}, meta = null, written = {};
+    snap.docs.forEach(function (d) {
+      var body = d.data();
+      if (!body) return;
+      if (d.id === 'meta') { meta = body; written.meta = JSON.stringify(body); }
+      else if (/^m-/.test(d.id) && Array.isArray(body.tx)) {
+        body.tx.forEach(function (t) {
+          if (t && t.id && !seen[t.id]) { seen[t.id] = true; tx.push(Object.assign({}, t)); }
+        });
+        written[d.id] = JSON.stringify(body);
+      }
+    });
+    var first = !cloud.ready;
+    // ครั้งแรก: รายการที่มีแค่ในเครื่องนี้ ให้รวมขึ้นบัญชีด้วย ไม่ทิ้ง
+    if (first) DB.tx.forEach(function (t) { if (!seen[t.id]) tx.push(t); });
+    var learn = {};
+    if (meta && Array.isArray(meta.learn)) meta.learn.forEach(function (p) { if (Array.isArray(p)) learn[p[0]] = p[1]; });
+    if (first) Object.keys(DB.learn).forEach(function (k) { if (!learn[k]) learn[k] = DB.learn[k]; });
+    DB = { tx: tx, learn: learn, settings: (meta && meta.settings) || DB.settings || { carry: false } };
+    cloud.written = written;
+    cloud.ready = true;
+    try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { /* ไม่เป็นไร ข้อมูลอยู่บนบัญชีแล้ว */ }
+    if (first) cloudPush();
+    if (cloud.status !== 'saving') setStatus('synced');
+    if ((S.view === 'home' || S.view === 'summary') && !S.sheet) render();
+  }
+
+  async function cloudStart() {
+    if (!window.claude || typeof window.claude.use !== 'function') return;
+    setStatus('connecting');
+    try {
+      var db = await window.claude.use('db');
+      var user = await window.claude.use('user');
+      var uid = user ? await user.id() : null;
+      if (!db || !uid) { setStatus('local'); return; }
+      cloud.db = db; cloud.uid = uid;
+      var timer = setTimeout(function () { if (!cloud.ready) setStatus('offline'); }, 10000);
+      db.collection('data/users/' + uid).onSnapshot(function (snap) {
+        if (snap.metadata.fromCache && !cloud.ready) return;   // รอข้อมูลจริงจากบัญชีก่อน
+        clearTimeout(timer);
+        applyCloud(snap);
+      }, function () {
+        clearTimeout(timer);
+        setStatus(cloud.ready ? 'error' : 'offline');
+      });
+    } catch (e) { setStatus('local'); }
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 
@@ -242,7 +351,8 @@
     var recent = sortedTx(DB.tx).slice(0, 6);
 
     var h = '<main class="screen withtab">' +
-      '<header class="top"><div><div class="sub">' + greeting() + '</div><h1>' + monthName(key) + '</h1></div>' +
+      '<header class="top"><div><div class="sub">' + greeting() + '</div><h1>' + monthName(key) + '</h1>' +
+      '<div class="syncchip" data-s="' + cloud.status + '">' + icon('cloud', 14, 2) + '<span>' + SYNC_TEXT[cloud.status] + '</span></div></div>' +
       '<button type="button" class="iconbtn" data-act="settings" aria-label="ตั้งค่าและสำรองข้อมูล">' + icon('gear', 22) + '</button></header>' +
 
       '<section class="hero" aria-label="ยอดเดือนนี้">' +
@@ -587,7 +697,9 @@
       '<div class="sheethead"><h2 id="setTitle">ตั้งค่า</h2><button type="button" class="iconbtn plain" data-act="closeSheet" aria-label="ปิด">' + icon('close', 22, 2) + '</button></div>' +
       '<label class="setrow" for="carry"><span><b>ยกยอดเหลือจากเดือนก่อน</b><span class="sub">เปิด: เงินที่เหลือเดือนก่อนรวมเข้ายอดคงเหลือเดือนนี้<br>ปิด: แต่ละเดือนเริ่มนับใหม่</span></span>' +
       '<input id="carry" type="checkbox" data-act="toggleCarry"' + (DB.settings.carry ? ' checked' : '') + '></label>' +
-      '<div class="setgroup"><b>สำรองข้อมูล</b><span class="sub">ข้อมูลเก็บในเครื่องนี้เท่านั้น ควรสำรองไว้เดือนละครั้ง เผื่อเปลี่ยนเครื่องหรือล้างข้อมูล Safari</span>' +
+      '<div class="setgroup"><b>สำรองข้อมูล</b><span class="sub">' + (cloud.ready
+        ? 'ข้อมูลเก็บในบัญชี Claude ของคุณ (เห็นได้แค่คุณ) ปิดแอพแล้วเปิดใหม่ข้อมูลยังอยู่ สำรองเป็นไฟล์เพิ่มได้เผื่อไว้'
+        : 'ตอนนี้ข้อมูลเก็บในเครื่องนี้เท่านั้น ควรสำรองไว้เป็นระยะ เผื่อเปลี่ยนเครื่องหรือล้างข้อมูล Safari') + '</span>' +
       '<div class="btnrow"><button type="button" class="btn" data-act="export">บันทึกเป็นไฟล์</button><button type="button" class="btn" data-act="copyBackup">คัดลอกข้อมูล</button></div>' +
       '<div class="btnrow"><button type="button" class="btn" data-act="import">นำเข้าจากไฟล์</button><button type="button" class="btn" data-act="pasteOpen">วางข้อมูลที่คัดลอก</button></div>' +
       (S.pasteOpen ? '<label for="pasteBox" class="sub">วางข้อมูลสำรองที่คัดลอกไว้ แล้วกดนำเข้า</label><textarea id="pasteBox" class="pastebox" rows="4"></textarea>' +
@@ -747,4 +859,5 @@
   }
 
   render();
+  cloudStart();
 })();
