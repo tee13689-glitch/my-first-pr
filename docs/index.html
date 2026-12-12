@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>จดเงิน</title>
+<meta name="description" content="จดรายรับรายจ่าย อ่านสลิปจากแกลเลอรี่ สรุปรายเดือน">
+<meta name="theme-color" content="#F5F6F3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="จดเงิน">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<input id="slipInput" type="file" accept="image/*" multiple hidden>
+<input id="importInput" type="file" accept="application/json,.json" hidden>
+<noscript>ต้องเปิด JavaScript เพื่อใช้แอพนี้</noscript>
+<script src="vendor/tesseract/tesseract.min.js" defer></script>
+<script src="vendor/jsQR.js" defer></script>
+<script src="ocr.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
