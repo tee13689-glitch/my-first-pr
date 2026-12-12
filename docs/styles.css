@@ -196,3 +196,9 @@ h1, h2 { margin: 0; }
 .slipchip.none { justify-content: center; font-size: 13px; color: var(--muted); padding: 10px; }
 .overlay.imgview { align-items: center; background: rgba(10,16,13,.88); }
 .closeimg { position: absolute; top: calc(var(--safe-t) + 12px); right: 12px; width: 44px; height: 44px; border-radius: 22px; border: none; background: rgba(255,255,255,.92); color: var(--ink); display: flex; align-items: center; justify-content: center; }
+
+.catletter { font-size: 14px; font-weight: 700; line-height: 1; }
+.catname { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
+.customlist { display: flex; flex-direction: column; margin-top: 6px; }
+.customrow { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line2); padding: 2px 0; }
+.customname { flex-grow: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

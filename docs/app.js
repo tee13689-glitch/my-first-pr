@@ -49,6 +49,46 @@
   };
   var CAT_BY_ID = {};
   CATS.out.concat(CATS.in).forEach(function (c) { CAT_BY_ID[c.id] = c; });
+  var CUSTOM_BG = ['#FDEBDD', '#E6EEF9', '#EFE8F7', '#FFF3C9', '#FCE4EC', '#DDF3EA', '#E0F2F1', '#F3EAD9'];
+
+  // หมวดที่ผู้ใช้สร้างเอง (มาจากการเลือก "อื่นๆ" แล้วพิมพ์ชื่อ)
+  function catOf(id) {
+    if (CAT_BY_ID[id]) return CAT_BY_ID[id];
+    var c = (DB.custom || []).find(function (x) { return x.id === id; });
+    return c || CAT_BY_ID.other;
+  }
+  function catsFor(type) {
+    var base = CATS[type], other = base[base.length - 1];
+    var mine = (DB.custom || []).filter(function (c) { return c.type === type; });
+    return base.slice(0, -1).concat(mine, [other]);   // "อื่นๆ" อยู่ท้ายสุดเสมอ
+  }
+  function catIcon(c, size, sw) {
+    if (c.custom) return '<span class="catletter">' + esc(firstChar(c.label)) + '</span>';
+    return icon(c.id in ICON ? c.id : 'other', size, sw);
+  }
+  function firstChar(label) {
+    // ข้ามสระนำ ให้ได้พยัญชนะหรือตัวอักษรตัวแรก
+    var m = String(label).match(/[\u0E01-\u0E2Ea-zA-Z0-9]/);
+    return m ? m[0].toUpperCase() : '•';
+  }
+  // ถ้าเลือก "อื่นๆ" แล้วพิมพ์ชื่อสั้นๆ ให้กลายเป็นหมวดใหม่ ครั้งหน้ากดได้เลย
+  function promoteOther(tx) {
+    var isOther = tx.cat === 'other' || tx.cat === 'inother';
+    var name = (tx.note || '').trim();
+    if (!isOther || !name || name.length > 20) return null;
+    DB.custom = DB.custom || [];
+    var key = keyName(name);
+    var c = DB.custom.find(function (x) { return x.type === tx.type && keyName(x.label) === key; });
+    var created = false;
+    if (!c) {
+      c = { id: 'c_' + uid(), label: name, type: tx.type, bg: CUSTOM_BG[DB.custom.length % CUSTOM_BG.length], custom: true };
+      DB.custom.push(c);
+      created = true;
+    }
+    tx.cat = c.id;
+    tx.note = '';
+    return created ? c : null;
+  }
 
   // เดาหมวดจากชื่อร้าน/ผู้รับ (ถ้าเคยเลือกหมวดให้ร้านนี้แล้ว จะใช้ที่จำไว้ก่อน)
   var KEYWORDS = [
@@ -73,11 +113,12 @@
       var d = JSON.parse(localStorage.getItem(KEY));
       if (d && Array.isArray(d.tx)) {
         d.learn = d.learn || {};
+        d.custom = d.custom || [];
         d.settings = d.settings || { carry: false };
         return d;
       }
     } catch (e) { /* ข้อมูลเสีย: เริ่มใหม่ */ }
-    return { tx: [], learn: {}, settings: { carry: false } };
+    return { tx: [], learn: {}, settings: { carry: false }, custom: [] };
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(DB)); }
@@ -107,7 +148,7 @@
     var out = {};
     d.tx.forEach(function (t) { var k = 'm-' + ym(t.date); (out[k] = out[k] || []).push(t); });
     Object.keys(out).forEach(function (k) { out[k] = { tx: out[k].sort(function (a, b) { return a.id < b.id ? -1 : 1; }) }; });
-    out.meta = { learn: Object.keys(d.learn).map(function (k) { return [k, d.learn[k]]; }), settings: d.settings };
+    out.meta = { learn: Object.keys(d.learn).map(function (k) { return [k, d.learn[k]]; }), settings: d.settings, custom: d.custom || [] };
     return out;
   }
 
@@ -161,7 +202,9 @@
     var learn = {};
     if (meta && Array.isArray(meta.learn)) meta.learn.forEach(function (p) { if (Array.isArray(p)) learn[p[0]] = p[1]; });
     if (first) Object.keys(DB.learn).forEach(function (k) { if (!learn[k]) learn[k] = DB.learn[k]; });
-    DB = { tx: tx, learn: learn, settings: (meta && meta.settings) || DB.settings || { carry: false } };
+    var custom = (meta && Array.isArray(meta.custom)) ? meta.custom.slice() : [];
+    if (first) (DB.custom || []).forEach(function (c) { if (!custom.some(function (x) { return x.id === c.id; })) custom.push(c); });
+    DB = { tx: tx, learn: learn, settings: (meta && meta.settings) || DB.settings || { carry: false }, custom: custom };
     cloud.written = written;
     cloud.ready = true;
     try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { /* ไม่เป็นไร ข้อมูลอยู่บนบัญชีแล้ว */ }
@@ -377,14 +420,14 @@
   }
 
   function txRow(t) {
-    var c = CAT_BY_ID[t.cat] || CAT_BY_ID.other;
+    var c = catOf(t.cat);
     var title = t.note || t.payee || c.label;
     var meta = [c.label];
     if (t.note && t.payee) meta.push(t.payee);
     meta.push(t.source === 'slip' ? 'สลิป' : 'จดเอง');
     meta.push(dayLabel(t.date) + ' ' + timeLabel(t.date));
     return '<button type="button" class="tx" data-act="edit" data-id="' + t.id + '">' +
-      '<span class="caticon" style="background:' + c.bg + '">' + icon(t.cat in ICON ? t.cat : 'other', 20) + '</span>' +
+      '<span class="caticon" style="background:' + c.bg + '">' + catIcon(c, 20) + '</span>' +
       '<span class="txmain"><span class="txtitle">' + esc(title) + '</span><span class="txmeta">' + esc(meta.join(' · ')) + '</span></span>' +
       '<span class="txamt ' + (t.type === 'in' ? 'pos' : '') + '">' + money(t.type === 'in' ? t.amount : -t.amount, true) + '</span>' +
       '</button>';
@@ -463,9 +506,9 @@
   }
 
   function catGrid(type, selected, act) {
-    return '<div class="catgrid">' + CATS[type].map(function (c) {
+    return '<div class="catgrid">' + catsFor(type).map(function (c) {
       return '<button type="button" class="cat ' + (c.id === selected ? 'on' : '') + '" data-act="' + act + '" data-cat="' + c.id + '" aria-pressed="' + (c.id === selected) + '">' +
-        '<span class="caticon sm" style="background:' + c.bg + '">' + icon(c.id in ICON ? c.id : 'other', 18) + '</span>' + c.label + '</button>';
+        '<span class="caticon sm" style="background:' + c.bg + '">' + catIcon(c, 18) + '</span><span class="catname">' + esc(c.label) + '</span></button>';
     }).join('') + '</div>';
   }
 
@@ -543,10 +586,12 @@
     if (!(amount > 0)) { toast('ใส่จำนวนเงินก่อน'); return; }
     var tx = { id: f.id || uid(), type: f.type, amount: amount, cat: f.cat, note: f.note.trim(), payee: f.payee,
       date: combineDate(f.date, f.time), source: f.source, ref: f.ref || null, created: f.created || Date.now() };
+    var newCat = promoteOther(tx);
     upsertTx(tx);
     var key = ym(tx.date);
     nav(S.returnTo || 'home');
-    toast((f.id ? 'แก้ไขแล้ว' : 'บันทึกแล้ว') + ' · คงเหลือ' + (key === ym(new Date()) ? 'เดือนนี้ ' : ' ' + monthName(key) + ' ') + money(balanceOf(key)));
+    toast(newCat ? 'บันทึกแล้ว · เพิ่มหมวด "' + newCat.label + '" ไว้ให้ ครั้งหน้ากดได้เลย'
+      : (f.id ? 'แก้ไขแล้ว' : 'บันทึกแล้ว') + ' · คงเหลือ' + (key === ym(new Date()) ? 'เดือนนี้ ' : ' ' + monthName(key) + ' ') + money(balanceOf(key)));
   }
 
   // ---------------- สลิป ----------------
@@ -688,8 +733,11 @@
     var amount = round2(parseFloat(String(f.amount).replace(/,/g, '')));
     if (!(amount > 0)) { toast('ใส่จำนวนเงินก่อน'); var el = document.getElementById('sAmt'); if (el) el.focus(); return; }
     var id = uid();
-    upsertTx({ id: id, type: f.type, amount: amount, cat: f.cat, note: f.note.trim(), payee: f.payee.trim(),
-      date: combineDate(f.date, f.time), source: 'slip', ref: f.ref, created: Date.now() });
+    var stx = { id: id, type: f.type, amount: amount, cat: f.cat, note: f.note.trim(), payee: f.payee.trim(),
+      date: combineDate(f.date, f.time), source: 'slip', ref: f.ref, created: Date.now() };
+    var newCat = promoteOther(stx);
+    if (newCat) toast('เพิ่มหมวด "' + newCat.label + '" ไว้ให้ ครั้งหน้ากดได้เลย');
+    upsertTx(stx);
     storeSlipImage(id, q.file);
     S.savedFromSlips++;
     nextSlip();
@@ -732,9 +780,9 @@
       var cats = Object.keys(byCat).map(function (k) { return { id: k, sum: round2(byCat[k]) }; }).sort(function (a, b) { return b.sum - a.sum; });
       var max = cats[0].sum;
       h += '<div class="sechead"><h2>ใช้จ่ายไปกับอะไร</h2></div><section class="card bars">' + cats.map(function (c, i) {
-        var cat = CAT_BY_ID[c.id] || CAT_BY_ID.other;
+        var cat = catOf(c.id);
         var pct = Math.round(c.sum / t.out * 100);
-        return '<div class="barrow"><div class="barlabel"><span><span class="dot" style="background:' + cat.bg + '">' + icon(c.id in ICON ? c.id : 'other', 14, 2) + '</span>' + cat.label + '</span>' +
+        return '<div class="barrow"><div class="barlabel"><span><span class="dot" style="background:' + cat.bg + '">' + catIcon(cat, 14, 2) + '</span>' + esc(cat.label) + '</span>' +
           '<span><b>' + money(c.sum) + '</b> <span class="sub">· ' + pct + '%</span></span></div>' +
           '<div class="track"><span class="' + (i === 0 ? 'top' : '') + '" style="width:' + Math.max(2, Math.round(c.sum / max * 100)) + '%"></span></div></div>';
       }).join('') + '</section>';
@@ -742,7 +790,7 @@
       // ซื้ออะไรบ่อย: จัดกลุ่มตามโน้ต > ร้าน > หมวด
       var groups = {};
       outs.forEach(function (x) {
-        var name = x.note || x.payee || (CAT_BY_ID[x.cat] || CAT_BY_ID.other).label;
+        var name = x.note || x.payee || catOf(x.cat).label;
         var k = keyName(name);
         if (!groups[k]) groups[k] = { name: name, sum: 0, n: 0 };
         groups[k].sum += x.amount; groups[k].n++;
@@ -781,6 +829,7 @@
       (S.pasteOpen ? '<label for="pasteBox" class="sub">วางข้อมูลสำรองที่คัดลอกไว้ แล้วกดนำเข้า</label><textarea id="pasteBox" class="pastebox" rows="4"></textarea>' +
         '<button type="button" class="btn primary" data-act="pasteImport">นำเข้า</button>' : '') +
       '</div>' +
+      customSection() +
       '<div class="setgroup"><span class="sub">มีทั้งหมด ' + DB.tx.length + ' รายการ</span>' +
       '<button type="button" class="btn dangerbtn" data-act="wipe">ลบข้อมูลทั้งหมด</button></div>' +
       '</section></div>';
@@ -793,6 +842,34 @@
       navigator.clipboard.writeText(json).then(function () { toast('คัดลอกแล้ว เอาไปวางเก็บไว้ในโน้ตได้เลย'); }, function () { toast('คัดลอกไม่ได้ ลองปุ่ม "บันทึกเป็นไฟล์"'); });
     } else toast('คัดลอกไม่ได้ ลองปุ่ม "บันทึกเป็นไฟล์"');
   }
+  function customSection() {
+    var list = DB.custom || [];
+    return '<div class="setgroup"><b>หมวดที่สร้างเอง</b>' +
+      (list.length
+        ? '<span class="sub">ลบหมวดที่ไม่ใช้แล้วได้ รายการเดิมจะย้ายกลับไปอยู่ "อื่นๆ"</span><div class="customlist">' + list.map(function (c) {
+            return '<div class="customrow"><span class="caticon sm" style="background:' + c.bg + '">' + catIcon(c, 18) + '</span>' +
+              '<span class="customname">' + esc(c.label) + ' <span class="sub">· ' + (c.type === 'in' ? 'รายรับ' : 'รายจ่าย') + '</span></span>' +
+              '<button type="button" class="iconbtn plain danger" data-act="delCustom" data-id="' + esc(c.id) + '" aria-label="ลบหมวด ' + esc(c.label) + '">' + icon('del', 20) + '</button></div>';
+          }).join('') + '</div>'
+        : '<span class="sub">ยังไม่มี เลือก "อื่นๆ" แล้วพิมพ์ชื่อสั้นๆ ในช่องซื้ออะไร เช่น น้ำอัดลม แอพจะเพิ่มเป็นหมวดให้</span>') +
+      '</div>';
+  }
+
+  function deleteCustom(id) {
+    var c = (DB.custom || []).find(function (x) { return x.id === id; });
+    if (!c) return;
+    askConfirm('ลบหมวด "' + c.label + '"? รายการเดิมจะย้ายไปอยู่ "อื่นๆ"', 'ลบหมวด', function () {
+      DB.tx.forEach(function (t) {
+        if (t.cat === id) { t.cat = c.type === 'in' ? 'inother' : 'other'; if (!t.note) t.note = c.label; }
+      });
+      Object.keys(DB.learn).forEach(function (k) { if (DB.learn[k] === id) delete DB.learn[k]; });
+      DB.custom = DB.custom.filter(function (x) { return x.id !== id; });
+      save();
+      S.sheet = 'settings'; render();
+      toast('ลบหมวดแล้ว');
+    });
+  }
+
   function exportData() {
     var json = backupJson();
     var name = 'จดเงิน-สำรอง-' + dateInputValue(new Date()) + '.json';
@@ -826,6 +903,10 @@
           if (t && t.id && !have[t.id] && t.amount > 0 && (t.type === 'in' || t.type === 'out') && !isNaN(new Date(t.date))) { DB.tx.push(t); added++; }
         });
         Object.keys(d.learn || {}).forEach(function (k) { if (!DB.learn[k]) DB.learn[k] = d.learn[k]; });
+        DB.custom = DB.custom || [];
+        (d.custom || []).forEach(function (c) {
+          if (c && c.id && c.label && !DB.custom.some(function (x) { return x.id === c.id; })) DB.custom.push(c);
+        });
         save();
         S.sheet = null; S.pasteOpen = false; render();
         toast('นำเข้า ' + added + ' รายการ');
@@ -868,6 +949,7 @@
       case 'confirmYes': var run = S.confirm.run; S.sheet = null; S.confirm = null; render(); run(); break;
       case 'confirmNo': S.sheet = S.confirm ? S.confirm.back : null; S.confirm = null; render(); break;
       case 'copyBackup': copyBackup(); break;
+      case 'delCustom': deleteCustom(el.dataset.id); break;
       case 'pasteOpen': S.pasteOpen = !S.pasteOpen; render(); break;
       case 'pasteImport': var box = document.getElementById('pasteBox'); if (box && box.value.trim()) importText(box.value.trim()); break;
       case 'formType':
@@ -900,7 +982,7 @@
       case 'import': importInput.value = ''; importInput.click(); break;
       case 'wipe':
         askConfirm('ลบรายการทั้งหมด ' + DB.tx.length + ' รายการ? ย้อนกลับไม่ได้', 'ลบทั้งหมด', function () {
-          DB = { tx: [], learn: {}, settings: DB.settings }; IMG.clear(); save(); render(); toast('ลบข้อมูลทั้งหมดแล้ว');
+          DB = { tx: [], learn: {}, settings: DB.settings, custom: [] }; IMG.clear(); save(); render(); toast('ลบข้อมูลทั้งหมดแล้ว');
         });
         break;
     }
