@@ -57,10 +57,23 @@
     var c = (DB.custom || []).find(function (x) { return x.id === id; });
     return c || CAT_BY_ID.other;
   }
+  function isHidden(id) { return ((DB.settings && DB.settings.hidden) || []).indexOf(id) >= 0; }
   function catsFor(type) {
     var base = CATS[type], other = base[base.length - 1];
     var mine = (DB.custom || []).filter(function (c) { return c.type === type; });
-    return base.slice(0, -1).concat(mine, [other]);   // "อื่นๆ" อยู่ท้ายสุดเสมอ
+    var shown = base.slice(0, -1).filter(function (c) { return !isHidden(c.id); });
+    return shown.concat(mine, [other]);   // "อื่นๆ" อยู่ท้ายสุดเสมอ ลบไม่ได้
+  }
+  function sameLabel(type, name, exceptId) {
+    var k = keyName(name);
+    return CATS[type].concat((DB.custom || []).filter(function (c) { return c.type === type; }))
+      .find(function (c) { return c.id !== exceptId && keyName(c.label) === k; });
+  }
+  function addCustom(type, name) {
+    DB.custom = DB.custom || [];
+    var c = { id: 'c_' + uid(), label: name, type: type, bg: CUSTOM_BG[DB.custom.length % CUSTOM_BG.length], custom: true };
+    DB.custom.push(c);
+    return c;
   }
   function catIcon(c, size, sw) {
     if (c.custom) return '<span class="catletter">' + esc(firstChar(c.label)) + '</span>';
@@ -81,8 +94,10 @@
     var c = DB.custom.find(function (x) { return x.type === tx.type && keyName(x.label) === key; });
     var created = false;
     if (!c) {
-      c = { id: 'c_' + uid(), label: name, type: tx.type, bg: CUSTOM_BG[DB.custom.length % CUSTOM_BG.length], custom: true };
-      DB.custom.push(c);
+      // ชื่อตรงกับหมวดที่มีอยู่แล้ว (เช่น พิมพ์ "อาหาร") ให้ใช้หมวดนั้น
+      var builtin = CATS[tx.type].find(function (x) { return keyName(x.label) === key && x.id !== tx.cat; });
+      if (builtin) { tx.cat = builtin.id; tx.note = ''; return null; }
+      c = addCustom(tx.type, name);
       created = true;
     }
     tx.cat = c.id;
@@ -335,8 +350,8 @@
   function guessCat(payee, type) {
     if (type === 'in') return 'gift';
     var k = keyName(payee);
-    if (k && DB.learn[k]) return DB.learn[k];
-    for (var i = 0; i < KEYWORDS.length; i++) if (KEYWORDS[i][1].test(payee || '')) return KEYWORDS[i][0];
+    if (k && DB.learn[k] && catOf(DB.learn[k]).id === DB.learn[k] && !isHidden(DB.learn[k])) return DB.learn[k];
+    for (var i = 0; i < KEYWORDS.length; i++) if (KEYWORDS[i][1].test(payee || '')) return isHidden(KEYWORDS[i][0]) ? 'other' : KEYWORDS[i][0];
     return 'other';
   }
 
@@ -375,6 +390,7 @@
     var html = S.view === 'add' ? viewAdd()
       : S.view === 'review' ? viewReview()
       : S.view === 'summary' ? viewSummary()
+      : S.view === 'cats' ? viewCats()
       : viewHome();
     if (S.sheet === 'settings') html += viewSettings();
     if (S.sheet === 'confirm') html += viewConfirm();
@@ -542,6 +558,7 @@
       '<label for="fTime" class="vh">เวลา</label><input id="fTime" type="time" value="' + esc(f.time) + '" data-field="time"></div>' +
       slipRow(f) +
       catGrid(f.type, f.cat, 'formCat') +
+      '<div class="editcats"><button type="button" class="link" data-act="openCats" data-type="' + f.type + '">แก้ไขหมวด</button></div>' +
       '<label for="fNote" class="vh">ซื้ออะไร</label>' +
       '<input id="fNote" class="text" type="text" placeholder="' + (f.type === 'in' ? 'มาจากไหน (ไม่ใส่ก็ได้)' : 'ซื้ออะไร (ไม่ใส่ก็ได้)') + '" value="' + esc(f.note) + '" data-field="note" maxlength="60">' +
       '<div class="pad">' +
@@ -697,6 +714,7 @@
       '<label for="sTime" class="vh">เวลา</label><input id="sTime" type="time" value="' + esc(f.time) + '" data-field="time"></div></div>' +
       '<div class="sechead tight"><h2>หมวด</h2><span class="sub">แอพเดาให้ เปลี่ยนได้</span></div>' +
       catGrid(f.type, f.cat, 'slipCat') +
+      '<div class="editcats"><button type="button" class="link" data-act="openCats" data-type="' + f.type + '">แก้ไขหมวด</button></div>' +
       '<label for="sNote" class="sechead tight"><h2>ซื้ออะไร <span class="sub">(ไม่ใส่ก็ได้)</span></h2></label>' +
       '<input id="sNote" class="text" type="text" placeholder="เช่น ข้าวมันไก่ + น้ำ" value="' + esc(f.note) + '" data-field="note" maxlength="60">' +
       '</main>' +
@@ -829,7 +847,8 @@
       (S.pasteOpen ? '<label for="pasteBox" class="sub">วางข้อมูลสำรองที่คัดลอกไว้ แล้วกดนำเข้า</label><textarea id="pasteBox" class="pastebox" rows="4"></textarea>' +
         '<button type="button" class="btn primary" data-act="pasteImport">นำเข้า</button>' : '') +
       '</div>' +
-      customSection() +
+      '<div class="setgroup"><b>หมวด</b><span class="sub">เพิ่มหมวดใหม่ ลบหมวดที่ไม่ใช้ หรือแก้ชื่อหมวดที่สร้างเอง</span>' +
+      '<button type="button" class="btn" data-act="openCats">จัดการหมวด</button></div>' +
       '<div class="setgroup"><span class="sub">มีทั้งหมด ' + DB.tx.length + ' รายการ</span>' +
       '<button type="button" class="btn dangerbtn" data-act="wipe">ลบข้อมูลทั้งหมด</button></div>' +
       '</section></div>';
@@ -842,17 +861,51 @@
       navigator.clipboard.writeText(json).then(function () { toast('คัดลอกแล้ว เอาไปวางเก็บไว้ในโน้ตได้เลย'); }, function () { toast('คัดลอกไม่ได้ ลองปุ่ม "บันทึกเป็นไฟล์"'); });
     } else toast('คัดลอกไม่ได้ ลองปุ่ม "บันทึกเป็นไฟล์"');
   }
-  function customSection() {
-    var list = DB.custom || [];
-    return '<div class="setgroup"><b>หมวดที่สร้างเอง</b>' +
-      (list.length
-        ? '<span class="sub">ลบหมวดที่ไม่ใช้แล้วได้ รายการเดิมจะย้ายกลับไปอยู่ "อื่นๆ"</span><div class="customlist">' + list.map(function (c) {
-            return '<div class="customrow"><span class="caticon sm" style="background:' + c.bg + '">' + catIcon(c, 18) + '</span>' +
-              '<span class="customname">' + esc(c.label) + ' <span class="sub">· ' + (c.type === 'in' ? 'รายรับ' : 'รายจ่าย') + '</span></span>' +
-              '<button type="button" class="iconbtn plain danger" data-act="delCustom" data-id="' + esc(c.id) + '" aria-label="ลบหมวด ' + esc(c.label) + '">' + icon('del', 20) + '</button></div>';
-          }).join('') + '</div>'
-        : '<span class="sub">ยังไม่มี เลือก "อื่นๆ" แล้วพิมพ์ชื่อสั้นๆ ในช่องซื้ออะไร เช่น น้ำอัดลม แอพจะเพิ่มเป็นหมวดให้</span>') +
-      '</div>';
+  // ---------------- จัดการหมวด ----------------
+  function viewCats() {
+    var type = S.catType || 'out';
+    var base = CATS[type], other = base[base.length - 1];
+    var active = catsFor(type).filter(function (c) { return c.id !== other.id; });
+    var hidden = base.filter(function (c) { return c.id !== other.id && isHidden(c.id); });
+    var row = function (c) {
+      var ic = '<span class="caticon sm" style="background:' + c.bg + '">' + catIcon(c, 18) + '</span>';
+      if (S.renaming === c.id) {
+        return '<div class="catrow">' + ic + '<label for="renameBox" class="vh">ชื่อหมวด</label>' +
+          '<input id="renameBox" class="text sm grow" type="text" maxlength="20" value="' + esc(c.label) + '">' +
+          '<button type="button" class="btn small primary" data-act="renameSave" data-id="' + esc(c.id) + '">บันทึก</button>' +
+          '<button type="button" class="iconbtn plain" data-act="renameCancel" aria-label="ยกเลิก">' + icon('close', 20, 2) + '</button></div>';
+      }
+      return '<div class="catrow">' + ic + '<span class="customname">' + esc(c.label) + '</span>' +
+        (c.custom ? '<button type="button" class="iconbtn plain" data-act="renameStart" data-id="' + esc(c.id) + '" aria-label="แก้ชื่อหมวด ' + esc(c.label) + '">' + icon('pen', 20) + '</button>' : '') +
+        '<button type="button" class="iconbtn plain danger" data-act="catRemove" data-id="' + esc(c.id) + '" aria-label="ลบหมวด ' + esc(c.label) + '">' + icon('del', 20) + '</button></div>';
+    };
+    return '<main class="screen">' +
+      '<header class="bar"><button type="button" class="iconbtn plain" data-act="go" data-view="' + (S.catsReturn || 'home') + '" aria-label="กลับ">' + icon('back', 24, 2) + '</button>' +
+      '<h1 class="title">จัดการหมวด</h1></header>' +
+      '<div class="catsseg">' + typeToggle(type, 'catType') + '</div>' +
+      '<div class="sechead tight"><h2>หมวดที่ใช้อยู่</h2><span class="sub">' + active.length + ' หมวด</span></div>' +
+      '<section class="card catlist">' + active.map(row).join('') +
+      '<div class="catrow fixed"><span class="caticon sm" style="background:' + other.bg + '">' + catIcon(other, 18) + '</span>' +
+      '<span class="customname">อื่นๆ <span class="sub">· ลบไม่ได้ ใช้เมื่อไม่เข้าหมวดไหน</span></span></div></section>' +
+      '<label for="newCat" class="sechead tight"><h2>เพิ่มหมวดใหม่</h2></label>' +
+      '<div class="addrow"><input id="newCat" class="text sm grow" type="text" maxlength="20" placeholder="' + (type === 'in' ? 'เช่น ค่าคอม, โบนัส' : 'เช่น น้ำอัดลม, ค่าเน็ต') + '">' +
+      '<button type="button" class="btn primary" data-act="catAdd">เพิ่ม</button></div>' +
+      (hidden.length
+        ? '<div class="sechead tight"><h2>หมวดที่ลบไว้</h2><span class="sub">กดเพื่อเอากลับมาใช้</span></div><section class="card catlist">' +
+          hidden.map(function (c) {
+            return '<div class="catrow muted"><span class="caticon sm" style="background:' + c.bg + '">' + catIcon(c, 18) + '</span>' +
+              '<span class="customname">' + esc(c.label) + '</span>' +
+              '<button type="button" class="btn small" data-act="catRestore" data-id="' + c.id + '">+ เพิ่มกลับ</button></div>';
+          }).join('') + '</section>'
+        : '') +
+      '<p class="hint catshint">ลบหมวดแล้วรายการเดิมไม่หาย หมวดที่มากับแอพเอากลับมาได้ทุกเมื่อ</p>' +
+      '</main>';
+  }
+
+  function hideBuiltin(id) {
+    DB.settings.hidden = (DB.settings.hidden || []).filter(function (x) { return x !== id; }).concat([id]);
+    save(); render();
+    toast('ลบหมวด "' + catOf(id).label + '" แล้ว · เอากลับมาได้ด้านล่าง');
   }
 
   function deleteCustom(id) {
@@ -865,7 +918,7 @@
       Object.keys(DB.learn).forEach(function (k) { if (DB.learn[k] === id) delete DB.learn[k]; });
       DB.custom = DB.custom.filter(function (x) { return x.id !== id; });
       save();
-      S.sheet = 'settings'; render();
+      render();
       toast('ลบหมวดแล้ว');
     });
   }
@@ -950,6 +1003,41 @@
       case 'confirmNo': S.sheet = S.confirm ? S.confirm.back : null; S.confirm = null; render(); break;
       case 'copyBackup': copyBackup(); break;
       case 'delCustom': deleteCustom(el.dataset.id); break;
+      case 'openCats':
+        S.catsReturn = S.view; S.catType = el.dataset.type || 'out'; S.renaming = null; S.sheet = null;
+        nav('cats'); break;
+      case 'catType': S.catType = el.dataset.type; S.renaming = null; render(); break;
+      case 'catRemove':
+        if (CAT_BY_ID[el.dataset.id]) hideBuiltin(el.dataset.id); else deleteCustom(el.dataset.id);
+        break;
+      case 'catRestore':
+        DB.settings.hidden = (DB.settings.hidden || []).filter(function (x) { return x !== el.dataset.id; });
+        save(); render(); toast('เอาหมวด "' + catOf(el.dataset.id).label + '" กลับมาแล้ว');
+        break;
+      case 'catAdd':
+        var nb = document.getElementById('newCat'), name = nb ? nb.value.trim() : '';
+        if (!name) { toast('พิมพ์ชื่อหมวดก่อน'); if (nb) nb.focus(); break; }
+        var dupe = sameLabel(S.catType || 'out', name);
+        if (dupe && isHidden(dupe.id)) {
+          DB.settings.hidden = DB.settings.hidden.filter(function (x) { return x !== dupe.id; });
+          save(); render(); toast('เอาหมวด "' + dupe.label + '" กลับมาแล้ว'); break;
+        }
+        if (dupe) { toast('มีหมวด "' + dupe.label + '" อยู่แล้ว'); break; }
+        addCustom(S.catType || 'out', name); save(); render(); toast('เพิ่มหมวด "' + name + '" แล้ว');
+        break;
+      case 'renameStart':
+        S.renaming = el.dataset.id; render();
+        var rb = document.getElementById('renameBox'); if (rb) { rb.focus(); rb.select(); }
+        break;
+      case 'renameCancel': S.renaming = null; render(); break;
+      case 'renameSave':
+        var rbox = document.getElementById('renameBox'), nn = rbox ? rbox.value.trim() : '';
+        var target = (DB.custom || []).find(function (x) { return x.id === el.dataset.id; });
+        if (!target) break;
+        if (!nn) { toast('ชื่อหมวดว่างไม่ได้'); break; }
+        if (sameLabel(target.type, nn, target.id)) { toast('มีหมวดชื่อนี้อยู่แล้ว'); break; }
+        target.label = nn; S.renaming = null; save(); render(); toast('แก้ชื่อหมวดแล้ว');
+        break;
       case 'pasteOpen': S.pasteOpen = !S.pasteOpen; render(); break;
       case 'pasteImport': var box = document.getElementById('pasteBox'); if (box && box.value.trim()) importText(box.value.trim()); break;
       case 'formType':

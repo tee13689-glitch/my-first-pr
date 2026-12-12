@@ -202,3 +202,18 @@ h1, h2 { margin: 0; }
 .customlist { display: flex; flex-direction: column; margin-top: 6px; }
 .customrow { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line2); padding: 2px 0; }
 .customname { flex-grow: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.editcats { display: flex; justify-content: flex-end; margin-top: 2px; }
+.editcats .link { padding: 8px 2px; min-height: 44px; }
+.catsseg { display: flex; justify-content: center; margin-top: 8px; }
+.catlist { padding: 4px 12px; margin-top: 0; }
+.catrow { display: flex; align-items: center; gap: 10px; min-height: 52px; border-bottom: 1px solid var(--line2); }
+.catrow:last-child { border-bottom: none; }
+.catrow.muted .customname { color: var(--muted); }
+.catrow .text.sm { margin-top: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.addrow { display: flex; gap: 8px; align-items: center; }
+.addrow .text.sm { margin-top: 0; height: 46px; }
+.addrow .btn { height: 46px; }
+.btn.small { height: 38px; font-size: 14px; padding: 0 12px; border-radius: 12px; flex-shrink: 0; }
+.catshint { margin-top: 16px; }
